@@ -31,8 +31,14 @@ jobs:
     # assumed. pyproject deliberately sets no mypy `python_version`: mypy targets
     # whichever interpreter it runs on, which is what makes this matrix the real
     # proof of the floor rather than a single check against one version.
+    #
+    # 3.9 is pinned to 22.04 because setup-python has no 3.9 build for 26.04 —
+    # the image `ubuntu-latest` now points at — and the leg fails with "version
+    # 3.9 was not found for Ubuntu 26.04" rather than skipping. Every later
+    # version has a 26.04 build. Do not "modernise" this back to a single
+    # runner without checking the manifest.
     name: Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-22.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
