@@ -1,10 +1,11 @@
 """Advanced analytics: team & player rollups and pass networks.
 
-Mirrors the ``Advanced*`` structs in ``internal/api/types.go``. Distances are
-metres on a 105 x 68 pitch, times are seconds, percentages run 0-100. A quantity
-that is undefined for a match (a rate on an empty denominator, a model that did
-not run) is ``None`` — deliberately distinct from a real zero. Counts are plain
-ints because zero is a genuine answer for them.
+Mirrors the ``Advanced*`` schemas in the API's OpenAPI description at
+https://pitchapi.dev/openapi.json. Distances are metres on a 105 x 68 pitch,
+times are seconds, percentages run 0-100. A quantity that is undefined for a
+match (a rate on an empty denominator, a model that did not run) is ``None`` —
+deliberately distinct from a real zero. Counts are plain ints because zero is a
+genuine answer for them.
 
 Every field carries a default so the dataclasses stay declarative regardless of
 the required/optional split; :func:`~pitchapi.models._convert.from_dict` fills in

@@ -1,6 +1,6 @@
 """Shared reference objects embedded across many responses.
 
-These mirror the small ``*Ref`` structs in ``internal/api/types.go``. Every
+These mirror the small ``*Ref`` schemas in the API's OpenAPI description. Every
 model in the package is a plain dataclass; call :func:`~pitchapi.models._convert.from_dict`
 (or the resource methods, which do it for you) to build one from an API payload.
 """
