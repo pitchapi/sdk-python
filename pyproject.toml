@@ -1,0 +1,121 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pitchapi"
+# Single-sourced from src/pitchapi/__init__.py, which is also what the
+# User-Agent reports — one place to bump, no way for the two to drift.
+dynamic = ["version"]
+description = "Python SDK for the PitchAPI football-data API"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "PitchAPI" }]
+keywords = ["football", "soccer", "xg", "analytics", "api", "sdk"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = ["httpx>=0.24"]
+
+[project.optional-dependencies]
+# Upper bounds on the linters only: both change their default behaviour between
+# minor releases, and CI should fail on a real regression rather than on an
+# upstream rule that did not exist when the code was written.
+dev = [
+    "pytest>=7",
+    "pytest-asyncio>=0.21",
+    "mypy>=1.5,<2",
+    "ruff>=0.6,<0.17",
+]
+
+# Every URL here is rendered publicly on the PyPI project page, which is now the
+# point: the source is public under the organisation below, so the page links
+# back to code a reader can inspect, file against and star.
+#
+# The first releases deliberately listed no repository, because the source lived
+# in a private repository whose owner and name would have been published with the
+# package. That is no longer true — the SDK has its own public repository — so
+# leaving the link out would now only cost the project its most useful one.
+[project.urls]
+Homepage = "https://pitchapi.dev"
+Documentation = "https://pitchapi.dev/docs#sdks"
+Changelog = "https://pitchapi.dev/docs#changelog"
+Source = "https://github.com/pitchapi/sdk-python"
+Issues = "https://github.com/pitchapi/sdk-python/issues"
+
+[tool.hatch.version]
+path = "src/pitchapi/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pitchapi"]
+
+# Listed explicitly rather than defaulting to "everything git does not ignore".
+# The sdist is a published artifact that anyone can download and read, so a file
+# added to this directory later — a release runbook, internal notes — must not
+# ship by accident. It ships only if it appears below.
+[tool.hatch.build.targets.sdist]
+include = [
+    "src",
+    "tests",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+# Selected explicitly rather than relying on ruff's defaults, which grow between
+# minor releases — an unpinned ruff would otherwise start failing code that has
+# not changed. Two families are left out on purpose:
+#
+#   UP / FA — pyupgrade and the future-annotations rules want to rewrite
+#     `Optional[X]` to `X | None` and add `from __future__ import annotations`
+#     to the model modules. Both are wrong here. The package supports 3.9, where
+#     `X | None` is a runtime TypeError outside an annotation; and
+#     models/_convert.py reads `dataclasses.fields(cls)[i].type` as a real type
+#     object, which only holds while the model modules keep their annotations
+#     un-postponed. See the design notes in that module.
+select = ["E", "W", "F", "I", "B", "C4", "SIM", "RUF"]
+# `__all__` is grouped by meaning (clients, then models, then errors) and
+# mirrors the import block above it; alphabetical order would lose that.
+ignore = ["RUF022"]
+
+[tool.mypy]
+# Strict mode covers the shipped package. The tests are deliberately loose —
+# the httpx mock handlers take whatever shape each case needs — so `files`
+# scopes a bare `mypy` to src rather than leaving that to the caller.
+files = ["src"]
+# No `python_version`: mypy no longer accepts a 3.9 target, so the version under
+# test is whichever interpreter CI runs it on. The matrix covers 3.9 upward.
+strict = true
+warn_unused_ignores = false
+
+[tool.pyright]
+include = ["src", "tests"]
+extraPaths = ["src"]
+
+[tool.ruff.format]
+# The formatter owns Python code and nothing else. Recent ruff versions also
+# reformat fenced code in Markdown and docstrings by default, which flattens the
+# indented reST literal blocks the module docstrings rely on and rewraps the
+# hand-aligned trailing comments in README examples.
+docstring-code-format = false
+exclude = ["*.md"]

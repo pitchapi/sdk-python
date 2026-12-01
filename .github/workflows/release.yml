@@ -1,0 +1,98 @@
+name: Publish
+
+#     git tag v0.1.9 && git push origin v0.1.9
+#
+# workflow_dispatch publishes the same build to TestPyPI instead, which is the
+# rehearsal to run before a real upload.
+#
+# The upload path is an API token with `attestations: false`. That was chosen
+# when the source repository was private, because a PEP 740 attestation renders
+# the owner and repository name on the release page. The repository is public
+# now, so Trusted Publishing is the better configuration and RELEASING.md has the
+# switch-over: it publishes the provenance and removes the long-lived secret.
+#
+# Requires repository secrets PYPI_API_TOKEN and TEST_PYPI_API_TOKEN. Without
+# them the run fails at the upload step and publishes nothing, which is the
+# intended failure mode.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tooling
+        run: pip install build twine
+
+      # A PyPI version is immutable, so a tag that disagrees with the packaged
+      # version has to fail here rather than after the upload.
+      - name: Check the tag matches the packaged version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(python -c 'import re, pathlib; print(re.search(r"__version__ = \"([^\"]+)\"", pathlib.Path("src/pitchapi/__init__.py").read_text()).group(1))')"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} implies version ${tag}, but the package declares ${version}"
+            exit 1
+          fi
+          echo "releasing pitchapi ${version}"
+
+      - name: Build
+        run: python -m build --outdir dist
+      - name: twine check
+        run: twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  testpypi:
+    name: Publish to TestPyPI
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          password: ${{ secrets.TEST_PYPI_API_TOKEN }}
+          attestations: false
+          # A rehearsal that has already been rehearsed should not fail the run.
+          skip-existing: true
+
+  pypi:
+    name: Publish to PyPI
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          # Off until Trusted Publishing is configured on PyPI; see the note at
+          # the top and RELEASING.md. Flip both together, or the attestation is
+          # refused for want of an OIDC token.
+          attestations: false
