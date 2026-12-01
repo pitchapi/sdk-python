@@ -1,34 +1,60 @@
 # Releasing `pitchapi` to PyPI
 
-## Provenance
+## Trusted publishing, no token
 
-The first releases uploaded with an API token and `attestations: false`, because
-the source lived in a private repository: a PEP 740 attestation rendered on the
-release page publishes the owner and the repository name, and that repository was
-meant to stay unlinked from the package.
+Uploads go through PyPI's trusted publisher. PyPI trusts `release.yml` running on
+`pitchapi/sdk-python` and issues that job a short-lived credential for one run, so
+there is no API token in the repository, in CI secrets, or on any machine. Losing
+a laptop cannot block a release, and there is nothing to rotate.
 
-That constraint is gone. The source is public at
-[`github.com/pitchapi/sdk-python`](https://github.com/pitchapi/sdk-python), and
-provenance is now the thing worth having — a signed statement that the wheel on
-PyPI was built from this repository by this workflow, which PyPI renders next to
-the download as a trust signal and as a link back to the code.
+Setup, once per project — `pitchapi` on PyPI and again on TestPyPI:
 
-**Switching to Trusted Publishing is the recommended next step.** It stores no
-long-lived secret and it is what actually emits the attestation:
+| Field | Value |
+|---|---|
+| Owner | `pitchapi` |
+| Repository | `sdk-python` |
+| Workflow | `release.yml` |
+| Environment | `pypi` (and `testpypi` on the rehearsal) |
 
-1. On PyPI: project → Publishing → add a trusted publisher — owner `pitchapi`,
-   repository `sdk-python`, workflow `release.yml`, environment `pypi`.
-2. The same on TestPyPI, with environment `testpypi`.
-3. Delete `PYPI_API_TOKEN` and `TEST_PYPI_API_TOKEN`, then set `id-token: write`
-   and `attestations: true` in `release.yml`.
+The environment name is not decoration: it has to match the `environment:` of the
+publishing job, or PyPI refuses the exchange. If the job is renamed, the workflow
+filename changes, or the project is moved, the publisher must be re-registered —
+nothing in the workflow can fix it from this side.
 
-Until that is configured, `release.yml` uploads with the token, so the secrets
-must exist — otherwise the run fails at the upload step and publishes nothing,
-which is the intended failure mode.
+A trusted-publisher upload attaches a PEP 740 attestation automatically, so the
+release page publishes the repository and the workflow that built it. That is the
+point now: the source is public. It is also the exact opposite of the original
+setup, where the repository was private and the attestation was suppressed to keep
+its name and owner off the page.
+
+## If you need to publish by hand
+
+There is no stored token, so a local upload means creating one deliberately:
+pypi.org → Account settings → API tokens → add a **project-scoped** token for
+`pitchapi`, upload, then revoke it. Treat that as a break-glass path, not the
+routine — the routine is a tag.
+
+```bash
+rm -rf dist && python -m build --outdir dist
+twine check dist/*
+twine upload dist/*        # username __token__, password the token
+```
+
+Rehearsing on TestPyPI first is worth it for a metadata change:
+
+```bash
+twine upload --repository testpypi dist/*
+```
+
+Verify before telling anyone:
+
+```bash
+pip install pitchapi       # in a throwaway venv
+```
 
 ## What the published package does and does not say
 
-`[project.urls]` lists the public repository and its issue tracker. That is the
+`[project.urls]` lists the public repository and its issue tracker, which is the
 point: someone arriving from PyPI can read the code the package claims to be.
 `Homepage`, `Documentation` and `Changelog` point at `pitchapi.dev` pages.
 
@@ -52,43 +78,11 @@ ones:
 `pitchapi.dev` appears as the homepage, so whatever its WHOIS record says is
 reachable from the package. Check that the domain has privacy protection.
 
-## First release, by hand
-
-The safest first upload is a local one — no secret ever reaches the repository.
-
-```bash
-rm -rf dist && python -m build --outdir dist
-twine check dist/*
-```
-
-Rehearse on TestPyPI, then publish:
-
-```bash
-twine upload --repository testpypi dist/*
-twine upload dist/*
-```
-
-Username is `__token__` and the password is the token itself. Prefer
-`~/.pypirc` (chmod 600) or the `TWINE_PASSWORD` environment variable over
-typing it where a shell records history.
-
-Verify the result before telling anyone:
-
-```bash
-pip install pitchapi          # in a throwaway venv
-```
-
-Then replace the account-wide token with a **project-scoped** one and delete the
-first.
-
-## Later releases, from CI
-
-Add the project-scoped token as the repository secret `PYPI_API_TOKEN` (and
-`TEST_PYPI_API_TOKEN` for rehearsals), then:
+## Releasing
 
 1. Bump `__version__` in `src/pitchapi/__init__.py`. That is the only place a
-   version is written — `pyproject.toml` reads it via `[tool.hatch.version]`,
-   and it is also what the client reports as its `User-Agent`.
+   version is written — `pyproject.toml` reads it via `[tool.hatch.version]`, and
+   it is also what the client reports as its `User-Agent`.
 2. Commit, tag, push:
 
    ```bash
@@ -96,8 +90,8 @@ Add the project-scoped token as the repository secret `PYPI_API_TOKEN` (and
    git push origin v0.1.9
    ```
 
-`release.yml` refuses to publish when the tag disagrees with `__version__`.
-Without the secrets it fails at the upload step and publishes nothing.
+`release.yml` refuses to publish when the tag disagrees with `__version__`. A
+`workflow_dispatch` run publishes the same build to TestPyPI instead.
 
 ## If something is wrong after upload
 

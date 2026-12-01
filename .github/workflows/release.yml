@@ -1,19 +1,27 @@
 name: Publish
 
-#     git tag v0.1.9 && git push origin v0.1.9
+#     git tag v0.1.8 && git push origin v0.1.8
 #
 # workflow_dispatch publishes the same build to TestPyPI instead, which is the
 # rehearsal to run before a real upload.
 #
-# The upload path is an API token with `attestations: false`. That was chosen
-# when the source repository was private, because a PEP 740 attestation renders
-# the owner and repository name on the release page. The repository is public
-# now, so Trusted Publishing is the better configuration and RELEASING.md has the
-# switch-over: it publishes the provenance and removes the long-lived secret.
+# Uploads use a trusted publisher: PyPI trusts this workflow running on this
+# repository, and the action exchanges the job's OIDC token for a short-lived
+# upload credential. No API token is stored in the repository or on anyone's
+# machine, and nothing needs rotating when a laptop is replaced.
 #
-# Requires repository secrets PYPI_API_TOKEN and TEST_PYPI_API_TOKEN. Without
-# them the run fails at the upload step and publishes nothing, which is the
-# intended failure mode.
+# One-time setup, on pypi.org → the `pitchapi` project → Publishing → GitHub
+# Actions:
+#     owner        pitchapi
+#     repository   sdk-python
+#     workflow     release.yml
+#     environment  pypi
+# and the same on test.pypi.org with environment `testpypi`.
+#
+# PEP 740 attestations are attached automatically by a trusted-publisher upload,
+# so the release page carries the provenance. That is the opposite of what this
+# workflow used to do, and deliberately so: the reason for suppressing it was
+# that the source repository was private.
 on:
   push:
     tags: ["v*"]
@@ -64,6 +72,8 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: testpypi
+    permissions:
+      id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -72,8 +82,6 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: https://test.pypi.org/legacy/
-          password: ${{ secrets.TEST_PYPI_API_TOKEN }}
-          attestations: false
           # A rehearsal that has already been rehearsed should not fail the run.
           skip-existing: true
 
@@ -84,15 +92,13 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
+    permissions:
+      id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist/
+      # No password: the action takes a short-lived token from PyPI in exchange
+      # for the job's OIDC identity, and attaches the attestation on the way.
       - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
-          # Off until Trusted Publishing is configured on PyPI; see the note at
-          # the top and RELEASING.md. Flip both together, or the attestation is
-          # refused for want of an OIDC token.
-          attestations: false
