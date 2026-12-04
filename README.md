@@ -71,7 +71,7 @@ asyncio.run(main())
 | `client.teams` | `get` |
 | `client.players` | `get` |
 | `client.webhooks` | `event_types`, `list`, `create`, `get`, `update`, `delete`, `rotate_secret`, `deliveries`, `redeliver` |
-| `client.exports` | `datasets`, `list`, `create`, `get`, `delete` |
+| `client.exports` | `datasets`, `list`, `create`, `get`, `delete`, `schedules`, `create_schedule`, `update_schedule`, `delete_schedule`, `run_schedule` |
 
 Webhooks are included in Pro and Data; bulk exports are part of the Data plan.
 
@@ -85,7 +85,13 @@ endpoint = client.webhooks.create(
 # Data: queue an export and poll it.
 queued = client.exports.create("shots", format="parquet", season="2025/2026")
 ready = client.exports.get(queued.job.id)
-print(ready.status, ready.download_url)
+print(ready.status, ready.download_url, ready.manifest_url)
+
+# Data: keep a warehouse current. The first run seeds, later runs send changes.
+schedule = client.exports.create_schedule(
+    "shots", format="parquet", mode="incremental", cadence="daily", hour_utc=3
+)
+print(schedule.next_run_at)
 ```
 
 Every method returns a typed dataclass from `pitchapi.models`.

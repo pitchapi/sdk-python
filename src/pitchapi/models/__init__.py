@@ -42,6 +42,8 @@ from .export import (
     ExportDatasets,
     ExportJob,
     ExportJobs,
+    ExportSchedule,
+    ExportSchedules,
     QueuedExport,
 )
 from .h2h import H2H, H2HMatch
@@ -202,6 +204,8 @@ __all__ = [
     "ExportDatasets",
     "ExportJob",
     "ExportJobs",
+    "ExportSchedule",
+    "ExportSchedules",
     "QueuedExport",
     # webhooks
     "Redelivery",

@@ -196,3 +196,148 @@ def test_datasets_model():
     datasets = client.exports.datasets()
     assert datasets.datasets[0].name == "matches"
     assert datasets.formats == ["ndjson", "parquet"]
+
+
+def test_incremental_export_sends_mode_and_since():
+    captured = {}
+
+    def handler(request):
+        captured["body"] = request.read().decode()
+        return httpx.Response(
+            202,
+            json={
+                "data": {
+                    "job": {
+                        "id": "ex_T4nV8s",
+                        "dataset": "shots",
+                        "format": "parquet",
+                        "mode": "incremental",
+                        "status": "queued",
+                        "created_at": "2026-12-04T00:00:00Z",
+                        "window_start": "2026-12-03T00:00:00Z",
+                        "window_end": "2026-12-04T00:00:00Z",
+                    }
+                }
+            },
+        )
+
+    client = make_client(handler)
+    queued = client.exports.create(
+        "shots", format="parquet", mode="incremental", since="2026-12-03T00:00:00Z"
+    )
+    assert queued.job.mode == "incremental"
+    assert queued.job.window_start == "2026-12-03T00:00:00Z"
+    import json
+
+    body = json.loads(captured["body"])
+    assert body["mode"] == "incremental"
+    assert body["since"] == "2026-12-03T00:00:00Z"
+
+
+def test_export_schedules_crud():
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path, request.read().decode()))
+        if request.method == "POST" and request.url.path == "/v1/exports/schedules":
+            return httpx.Response(
+                201,
+                json={
+                    "data": {
+                        "schedule": {
+                            "id": "es_T4nV8s",
+                            "dataset": "shots",
+                            "format": "parquet",
+                            "mode": "incremental",
+                            "cadence": "daily",
+                            "hour_utc": 3,
+                            "enabled": True,
+                            "cursor_at": None,
+                            "next_run_at": "2026-12-05T03:00:00Z",
+                            "created_at": "2026-12-04T00:00:00Z",
+                            "updated_at": "2026-12-04T00:00:00Z",
+                        }
+                    }
+                },
+            )
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "schedules": [
+                            {
+                                "id": "es_T4nV8s",
+                                "dataset": "shots",
+                                "format": "parquet",
+                                "mode": "incremental",
+                                "cadence": "daily",
+                                "hour_utc": 3,
+                                "enabled": True,
+                                "next_run_at": "2026-12-05T03:00:00Z",
+                                "created_at": "2026-12-04T00:00:00Z",
+                                "updated_at": "2026-12-04T00:00:00Z",
+                            }
+                        ]
+                    }
+                },
+            )
+        if request.method == "PATCH":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "schedule": {
+                            "id": "es_T4nV8s",
+                            "dataset": "shots",
+                            "format": "parquet",
+                            "mode": "incremental",
+                            "cadence": "daily",
+                            "hour_utc": 3,
+                            "enabled": False,
+                            "next_run_at": "2026-12-05T03:00:00Z",
+                            "created_at": "2026-12-04T00:00:00Z",
+                            "updated_at": "2026-12-04T00:00:00Z",
+                        }
+                    }
+                },
+            )
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            202,
+            json={
+                "data": {
+                    "job": {
+                        "id": "ex_Q1pR6z",
+                        "dataset": "shots",
+                        "format": "parquet",
+                        "status": "queued",
+                        "created_at": "2026-12-04T00:00:00Z",
+                    }
+                }
+            },
+        )
+
+    client = make_client(handler)
+    created = client.exports.create_schedule("shots", format="parquet", cadence="daily", hour_utc=3)
+    assert created.id == "es_T4nV8s"
+    assert created.mode == "incremental"
+
+    listed = client.exports.schedules()
+    assert listed.schedules[0].cursor_at is None
+
+    updated = client.exports.update_schedule("es_T4nV8s", enabled=False)
+    assert updated.enabled is False
+
+    run = client.exports.run_schedule("es_T4nV8s")
+    assert run.job.status == "queued"
+
+    client.exports.delete_schedule("es_T4nV8s")
+
+    assert [c[0] for c in calls] == ["POST", "GET", "PATCH", "POST", "DELETE"]
+    assert calls[2][1] == "/v1/exports/schedules/es_T4nV8s"
+    assert calls[3][1] == "/v1/exports/schedules/es_T4nV8s/run"
+    import json
+
+    assert json.loads(calls[2][2])["enabled"] is False

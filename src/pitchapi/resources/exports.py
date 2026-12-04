@@ -14,21 +14,35 @@ from ..models.export import (
     ExportDatasets,
     ExportJob,
     ExportJobs,
+    ExportSchedule,
+    ExportSchedules,
     QueuedExport,
 )
 from ._base import AsyncResource, SyncResource
 
 Dataset = str
-"""One of ``matches``, ``teams``, ``players``, ``shots``, ``events``,
-``lineups``, ``player_stats`` or ``match_stats``."""
+"""One of the sixteen exportable tables: ``matches``, ``teams``, ``players``,
+``shots``, ``events``, ``lineups``, ``player_stats``, ``match_stats``,
+``advanced_teams``, ``advanced_players``, ``player_halves``, ``momentum``,
+``heatmaps``, ``pass_networks``, ``pass_network_nodes`` or
+``pass_network_edges``."""
 
 Format = str
 """``ndjson`` (gzipped, line-delimited JSON) or ``parquet``."""
+
+Mode = str
+"""``full`` (a snapshot) or ``incremental`` (complete match partitions that
+changed). An incremental job needs ``since``."""
+
+Cadence = str
+"""``hourly``, ``daily``, ``weekly`` or ``monthly``, all in UTC."""
 
 
 def _body(
     dataset: str,
     fmt: Optional[str],
+    mode: Optional[str],
+    since: Optional[str],
     league: Optional[str],
     season: Optional[str],
     date_from: Optional[str],
@@ -37,6 +51,41 @@ def _body(
     body: dict[str, Any] = {"dataset": dataset}
     for key, value in (
         ("format", fmt),
+        ("mode", mode),
+        ("since", since),
+        ("league", league),
+        ("season", season),
+        ("from", date_from),
+        ("to", date_to),
+    ):
+        if value is not None:
+            body[key] = value
+    return body
+
+
+def _schedule_body(
+    dataset: str,
+    fmt: Optional[str],
+    mode: Optional[str],
+    cadence: str,
+    hour_utc: int,
+    weekday: Optional[int],
+    day_of_month: Optional[int],
+    league: Optional[str],
+    season: Optional[str],
+    date_from: Optional[str],
+    date_to: Optional[str],
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "dataset": dataset,
+        "cadence": cadence,
+        "hour_utc": hour_utc,
+    }
+    for key, value in (
+        ("format", fmt),
+        ("mode", mode),
+        ("weekday", weekday),
+        ("day_of_month", day_of_month),
         ("league", league),
         ("season", season),
         ("from", date_from),
@@ -61,6 +110,8 @@ class Exports(SyncResource):
         dataset: Dataset,
         *,
         format: Optional[Format] = None,
+        mode: Optional[Mode] = None,
+        since: Optional[str] = None,
         league: Optional[str] = None,
         season: Optional[str] = None,
         date_from: Optional[str] = None,
@@ -70,9 +121,12 @@ class Exports(SyncResource):
 
         Filters combine freely. ``league`` is an ``l_`` ID, ``season`` is
         ``"2025/2026"`` or ``"2026"``, and the dates are ``YYYY-MM-DD``.
+        ``mode="incremental"`` with an RFC 3339 ``since`` sends only complete
+        match partitions that changed; replace them by ``match_id``.
         """
         data = self._client._post(
-            "/exports", _body(dataset, format, league, season, date_from, date_to)
+            "/exports",
+            _body(dataset, format, mode, since, league, season, date_from, date_to),
         )
         return from_dict(QueuedExport, data)
 
@@ -83,6 +137,63 @@ class Exports(SyncResource):
     def delete(self, export_id: str) -> None:
         """Remove the job and the stored file."""
         self._client._delete(f"/exports/{export_id}")
+
+    def schedules(self) -> ExportSchedules:
+        """The account's recurring exports, with next slot and cursor."""
+        return from_dict(ExportSchedules, self._client._get("/exports/schedules"))
+
+    def create_schedule(
+        self,
+        dataset: Dataset,
+        *,
+        cadence: Cadence,
+        hour_utc: int,
+        format: Optional[Format] = None,
+        mode: Optional[Mode] = None,
+        weekday: Optional[int] = None,
+        day_of_month: Optional[int] = None,
+        league: Optional[str] = None,
+        season: Optional[str] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+    ) -> ExportSchedule:
+        """Create a recurring export; up to five per account, times in UTC.
+
+        An incremental schedule seeds with a full export, then advances a
+        cursor only when a file is published. ``weekday`` is ISO (Monday=1)
+        and required for ``weekly``; ``day_of_month`` is 1-28 for ``monthly``.
+        """
+        data = self._client._post(
+            "/exports/schedules",
+            _schedule_body(
+                dataset,
+                format,
+                mode,
+                cadence,
+                hour_utc,
+                weekday,
+                day_of_month,
+                league,
+                season,
+                date_from,
+                date_to,
+            ),
+        )
+        return from_dict(ExportSchedule, data["schedule"])
+
+    def update_schedule(self, schedule_id: str, *, enabled: bool) -> ExportSchedule:
+        """Pause or resume a schedule. Resuming recomputes the next slot."""
+        data = self._client._patch(f"/exports/schedules/{schedule_id}", {"enabled": enabled})
+        return from_dict(ExportSchedule, data["schedule"])
+
+    def delete_schedule(self, schedule_id: str) -> None:
+        """Delete a schedule. Jobs it produced stay until they expire."""
+        self._client._delete(f"/exports/schedules/{schedule_id}")
+
+    def run_schedule(self, schedule_id: str) -> QueuedExport:
+        """Queue one job from a schedule now, without moving its next slot."""
+        data = self._client._post(f"/exports/schedules/{schedule_id}/run")
+        return from_dict(QueuedExport, data)
 
 
 class AsyncExports(AsyncResource):
@@ -97,13 +208,16 @@ class AsyncExports(AsyncResource):
         dataset: Dataset,
         *,
         format: Optional[Format] = None,
+        mode: Optional[Mode] = None,
+        since: Optional[str] = None,
         league: Optional[str] = None,
         season: Optional[str] = None,
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
     ) -> QueuedExport:
         data = await self._client._post(
-            "/exports", _body(dataset, format, league, season, date_from, date_to)
+            "/exports",
+            _body(dataset, format, mode, since, league, season, date_from, date_to),
         )
         return from_dict(QueuedExport, data)
 
@@ -112,3 +226,50 @@ class AsyncExports(AsyncResource):
 
     async def delete(self, export_id: str) -> None:
         await self._client._delete(f"/exports/{export_id}")
+
+    async def schedules(self) -> ExportSchedules:
+        return from_dict(ExportSchedules, await self._client._get("/exports/schedules"))
+
+    async def create_schedule(
+        self,
+        dataset: Dataset,
+        *,
+        cadence: Cadence,
+        hour_utc: int,
+        format: Optional[Format] = None,
+        mode: Optional[Mode] = None,
+        weekday: Optional[int] = None,
+        day_of_month: Optional[int] = None,
+        league: Optional[str] = None,
+        season: Optional[str] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+    ) -> ExportSchedule:
+        data = await self._client._post(
+            "/exports/schedules",
+            _schedule_body(
+                dataset,
+                format,
+                mode,
+                cadence,
+                hour_utc,
+                weekday,
+                day_of_month,
+                league,
+                season,
+                date_from,
+                date_to,
+            ),
+        )
+        return from_dict(ExportSchedule, data["schedule"])
+
+    async def update_schedule(self, schedule_id: str, *, enabled: bool) -> ExportSchedule:
+        data = await self._client._patch(f"/exports/schedules/{schedule_id}", {"enabled": enabled})
+        return from_dict(ExportSchedule, data["schedule"])
+
+    async def delete_schedule(self, schedule_id: str) -> None:
+        await self._client._delete(f"/exports/schedules/{schedule_id}")
+
+    async def run_schedule(self, schedule_id: str) -> QueuedExport:
+        data = await self._client._post(f"/exports/schedules/{schedule_id}/run")
+        return from_dict(QueuedExport, data)
